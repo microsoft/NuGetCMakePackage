@@ -1,0 +1,273 @@
+namespace NuNuGet.Tests;
+
+using NuNuGet.Models;
+using System.IO;
+using Xunit;
+
+using static NuNuGet.Tests.Helper;
+
+internal static class TestEnvironment
+{
+    public static readonly string TestFolder = Path.GetDirectoryName(typeof(TestEnvironment).Assembly.Location)!;
+
+    public static readonly string RepositoryRoot = Path.GetFullPath(Build.GetRootPath());
+
+    public static readonly string BuiltPackagesFolder = Path.Combine(RepositoryRoot, "__artifacts", "package", Build.GetConfiguration().ToLowerInvariant());
+
+    public static readonly string Package050 = Path.Combine(BuiltPackagesFolder, "NuNuGet.Reference.0.5.0.nupkg");
+
+    public static readonly string Package060 = Path.Combine(BuiltPackagesFolder, "NuNuGet.Reference.0.6.0.nupkg");
+}
+
+public class ScenarioTests
+{
+    private static readonly string NuNuGetExecutableName = OperatingSystem.IsWindows() ? "NuNuGet.exe" : "NuNuGet";
+
+    private readonly ITestOutputHelper output;
+
+    private ProcessManagement ProcessManagement { get; } = new ProcessManagement();
+
+    private string ReferenceFolder { get; } = Path.Combine(TestEnvironment.RepositoryRoot, "Tests", "NuNuGet.Tests", "Reference");
+
+    private string OutputFolder { get; } = TestEnvironment.TestFolder;
+
+    private string NuNuGetPath { get; }
+
+    public ScenarioTests(ITestOutputHelper output)
+    {
+        this.output = output;
+        this.NuNuGetPath = Path.Combine(this.OutputFolder, NuNuGetExecutableName);
+
+        this.ProcessManagement.WorkingDirectory = this.OutputFolder;
+        this.ProcessManagement.EnvironmentVariables["NUGET_PACKAGES"] = null;
+
+        Assert.True(File.Exists(this.NuNuGetPath), $"Expected {NuNuGetExecutableName} to be present in the working folder: {this.OutputFolder}");
+    }
+
+    private ProcessResult RunNuNuGet(params string[] args)
+    {
+        this.output.WriteLine($"Running '{this.NuNuGetPath} {string.Join(' ', args)}' in folder '{this.OutputFolder}'");
+        return this.ProcessManagement.Run(this.NuNuGetPath, string.Join(' ', args));
+    }
+
+    [Fact]
+    public void InvocationErrorsWithNoParameters()
+    {
+        ProcessResult processResult = this.RunNuNuGet();
+
+        Assert.NotEqual(0, processResult.ExitCode);
+    }
+
+    [Fact]
+    public void InvocationSucceedsWithHelp()
+    {
+        ProcessResult processResult = this.RunNuNuGet("--help");
+
+        Assert.Equal(0, processResult.ExitCode);
+    }
+
+    [Fact]
+    public void InvocationErrorsWithOnlyInstall()
+    {
+        ProcessResult processResult = this.RunNuNuGet("install");
+
+        Assert.NotEqual(0, processResult.ExitCode);
+    }
+
+    [Fact]
+    public void InvocationErrorsWithConfigFile()
+    {
+        NuGetEnvironment nuGetEnvironment = new NuGetEnvironment(this.ReferenceFolder);
+        ProcessResult processResult = this.RunNuNuGet("install", "--configFile", nuGetEnvironment.ConfigPath);
+
+        Assert.NotEqual(0, processResult.ExitCode);
+    }
+
+    [Fact]
+    public void EndToEndScenario()
+    {
+        NuGetEnvironment nuGetEnvironment = new NuGetEnvironment(this.ReferenceFolder);
+
+        WriteObject(nuGetEnvironment.PackagesListPath, new PackageList
+        {
+            TargetFramework = "net10.0",
+            Packages =
+            [
+                new PackageEntry { Id = "NuNuGet.Reference", Version = "0.5.0" }
+            ]
+        });
+        nuGetEnvironment.AddPackageToSource(TestEnvironment.Package050);
+
+        // Act: Run NuNuGet.exe to generate the lock file.
+        {
+            ProcessResult processResult = this.RunNuNuGet("install",
+                "--configFile", nuGetEnvironment.ConfigPath,
+                "--lockFile", nuGetEnvironment.PackagesLockPath,
+                "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(0, processResult.ExitCode);
+            Assert.Contains($"GlobalPackagesPath: {nuGetEnvironment.GlobalPackagesPath}", processResult.StandardOutput);
+            Assert.Contains("NuNuGet.Reference/0.5.0", processResult.StandardOutput);
+        }
+
+        // Re-run with the same parameters, check for success and the same output.
+        {
+            ProcessResult processResult = this.RunNuNuGet("install",
+                "--configFile", nuGetEnvironment.ConfigPath,
+                "--lockFile", nuGetEnvironment.PackagesLockPath,
+                "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(0, processResult.ExitCode);
+            Assert.Contains("NuNuGet.Reference/0.5.0", processResult.StandardOutput);
+        }
+
+        // Add the 0.6.0 package to the package source, the 0.5.0 package should still be used as it's already in the lock file.
+        {
+            nuGetEnvironment.AddPackageToSource(TestEnvironment.Package060);
+
+            ProcessResult processResult = this.RunNuNuGet("install",
+                "--configFile", nuGetEnvironment.ConfigPath,
+                "--lockFile", nuGetEnvironment.PackagesLockPath,
+                "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(0, processResult.ExitCode);
+            Assert.Contains("NuNuGet.Reference/0.5.0", processResult.StandardOutput);
+        }
+
+        // Touch the packages.list.json, the 0.5.0 package should still be used as it's already in the lock file.
+        {
+            Touch(nuGetEnvironment.PackagesListPath);
+
+            ProcessResult processResult = this.RunNuNuGet("install",
+                "--configFile", nuGetEnvironment.ConfigPath,
+                "--lockFile", nuGetEnvironment.PackagesLockPath,
+                "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(0, processResult.ExitCode);
+            Assert.Contains("NuNuGet.Reference/0.5.0", processResult.StandardOutput);
+        }
+
+        // Update the packages.list.json to reference 0.6.0, 'install' should fail.
+        {
+            WriteObject(nuGetEnvironment.PackagesListPath, new PackageList
+            {
+                TargetFramework = "net10.0",
+                Packages = [new() { Id = "NuNuGet.Reference", Version = "0.6.0" }]
+            });
+
+            ProcessResult processResult = this.RunNuNuGet("install",
+                "--configFile", nuGetEnvironment.ConfigPath,
+                "--lockFile", nuGetEnvironment.PackagesLockPath,
+                "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(100, processResult.ExitCode);
+        }
+
+        // Delete the lock file, re-run 'install' and 0.6.0 should be picked-up.
+        {
+            DeleteFile(nuGetEnvironment.PackagesLockPath);
+
+            ProcessResult processResult = this.RunNuNuGet("install",
+                "--configFile", nuGetEnvironment.ConfigPath,
+                "--lockFile", nuGetEnvironment.PackagesLockPath,
+                "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(0, processResult.ExitCode);
+            Assert.Contains("NuNuGet.Reference/0.6.0", processResult.StandardOutput);
+        }
+    }
+
+    [Fact]
+    public void EndToEndScenario_PackageSourceMapping()
+    {
+        NuGetEnvironment nuGetEnvironment = new NuGetEnvironment(this.ReferenceFolder);
+
+        WriteObject(nuGetEnvironment.PackagesListPath, new PackageList
+        {
+            TargetFramework = "net10.0",
+            Packages =
+            [
+                new PackageEntry { Id = "NuNuGet.Reference", Version = "0.5.0" }
+            ]
+        });
+        nuGetEnvironment.AddPackageToSource(TestEnvironment.Package050);
+
+        WriteFile(nuGetEnvironment.ConfigPath, $$"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <configuration>
+                <config>
+                    <add key="globalPackagesFolder" value="{{nuGetEnvironment.GlobalPackagesPath}}" />
+                </config>
+                <packageSources>
+                    <clear />
+                    <add key="store" value="{{nuGetEnvironment.PackageSourcePath}}" />
+                </packageSources>
+                <packageSourceMapping>
+                    <packageSource key="store">
+                        <package pattern="Microsoft.*" />
+                    </packageSource>
+                </packageSourceMapping>
+            </configuration>
+            """);
+
+        // Act: Run NuNuGet.exe - it should fail because the 'package source mapping' does not allow 'store' to be considered for the NuGet.Reference package.
+        {
+            ProcessResult processResult = this.RunNuNuGet("install", "--configFile", nuGetEnvironment.ConfigPath, "--lockFile", nuGetEnvironment.PackagesLockPath, "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(1, processResult.ExitCode);
+            Assert.Contains("Unable to resolve 'NuNuGet.Reference", processResult.StandardError);
+        }
+
+        // Update nuget.config to allow 'store' to be considered for 'NuNuGet.*' packages, the install should succeed and pick-up the package from the 'store' source.
+        {
+            WriteFile(nuGetEnvironment.ConfigPath, $$"""
+                <?xml version="1.0" encoding="utf-8"?>
+                <configuration>
+                    <config>
+                        <add key="globalPackagesFolder" value="{{nuGetEnvironment.GlobalPackagesPath}}" />
+                    </config>
+                    <packageSources>
+                        <clear />
+                        <add key="store" value="{{nuGetEnvironment.PackageSourcePath}}" />
+                    </packageSources>
+                    <packageSourceMapping>
+                        <packageSource key="store">
+                            <package pattern="NuNuGet.*" />
+                        </packageSource>
+                    </packageSourceMapping>
+                </configuration>
+                """);
+            ProcessResult processResult = this.RunNuNuGet("install", "--configFile", nuGetEnvironment.ConfigPath, "--lockFile", nuGetEnvironment.PackagesLockPath, "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(0, processResult.ExitCode);
+            Assert.Contains("NuNuGet.Reference/0.5.0", processResult.StandardOutput);
+        }
+    }
+
+    [Fact]
+    public void EndToEndScenario_SpecialTargetFrameworkFallbacks()
+    {
+        foreach (string targetFramework in new[] { "any", "native" })
+        {
+            NuGetEnvironment nuGetEnvironment = new NuGetEnvironment(this.ReferenceFolder);
+
+            WriteObject(nuGetEnvironment.PackagesListPath, new PackageList
+            {
+                TargetFramework = targetFramework,
+                Packages =
+                [
+                    new PackageEntry { Id = "NuNuGet.Reference", Version = "0.5.0" }
+                ]
+            });
+            nuGetEnvironment.AddPackageToSource(TestEnvironment.Package050);
+
+            ProcessResult processResult = this.RunNuNuGet("install",
+                "--configFile", nuGetEnvironment.ConfigPath,
+                "--lockFile", nuGetEnvironment.PackagesLockPath,
+                "--listFile", nuGetEnvironment.PackagesListPath);
+
+            Assert.Equal(0, processResult.ExitCode);
+            Assert.Contains("NuNuGet.Reference/0.5.0", processResult.StandardOutput);
+        }
+    }
+}

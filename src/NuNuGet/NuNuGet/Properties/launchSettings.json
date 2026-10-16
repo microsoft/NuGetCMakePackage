@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "NuNuGet": {
+      "commandName": "Project"
+    },
+    "NuNuGet (no params)": {
+      "commandName": "Project"
+    }
+  }
+}
