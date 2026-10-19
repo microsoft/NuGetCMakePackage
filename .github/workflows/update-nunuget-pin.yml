@@ -1,0 +1,177 @@
+name: Update NuNuGet Pin
+
+# When a signed NuNuGet release (tag 'nunuget-v<version>') is published, verify its assets, update nunuget.pin.json,
+# prove ensure_nunuget() can download and run the new release on each supported host, and open a pull request.
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "NuNuGet release tag to pin (for example nunuget-v0.1.97-preview)"
+        required: true
+        type: string
+      base:
+        description: "Branch that receives the pin update pull request"
+        required: false
+        default: develop
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-nunuget-pin-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  BASE_BRANCH: ${{ inputs.base || 'develop' }}
+
+jobs:
+  prepare:
+    name: Verify release and update pin
+    if: startsWith(github.event.release.tag_name || inputs.tag, 'nunuget-v')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pin.outputs.version }}
+      changed: ${{ steps.pin.outputs.changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5
+        with:
+          global-json-file: src/NuNuGet/global.json
+
+      - name: Verify release assets and update pin
+        id: pin
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./.github/scripts/Update-NuNuGetPin.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY
+          git --no-pager diff -- nunuget.pin.json
+
+      - name: Upload pin
+        if: steps.pin.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nunuget-pin
+          path: nunuget.pin.json
+          if-no-files-found: error
+
+  validate:
+    name: Validate pinned release (${{ matrix.os }})
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Apply updated pin
+        uses: actions/download-artifact@v4
+        with:
+          name: nunuget-pin
+          path: .
+
+      # NuNuGet is intentionally not built or placed on PATH, so ensure_nunuget() downloads the pinned release and
+      # checks it against the pinned SHA-256.
+      - name: Install Pester
+        shell: pwsh
+        run: |
+          Install-Module -Name Pester -MinimumVersion 5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+
+      - name: Run scenario tests against the pinned release
+        shell: pwsh
+        env:
+          NUGET_TOOLS_PATH: ${{ github.workspace }}/__tools
+        run: |
+          $result = Invoke-Pester scenarios/basic/Basic.Tests.ps1 -Output Detailed -PassThru
+          exit $result.FailedCount
+
+  pull-request:
+    name: Open pin update pull request
+    needs:
+      - prepare
+      - validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          lfs: false
+
+      - name: Apply updated pin
+        uses: actions/download-artifact@v4
+        with:
+          name: nunuget-pin
+          path: .
+
+      - name: Push branch and open pull request
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          Set-StrictMode -Version 2.0
+          $ErrorActionPreference = 'Stop'
+
+          $branch = "automation/nunuget-pin-$env:VERSION"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch --create $branch
+          git add nunuget.pin.json
+          git commit --message "Update NuNuGet pin to $env:VERSION" --message "Release: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:RELEASE_TAG"
+          git push --force origin $branch
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push '$branch'." }
+
+          $existing = gh pr list --head $branch --base $env:BASE_BRANCH --state open --json number --jq '.[0].number'
+          if ($existing) {
+            Write-Host "Pull request #$existing already tracks $branch; it was updated by the push."
+          }
+          else {
+            $body = @(
+              "Updates ``nunuget.pin.json`` to NuNuGet **$env:VERSION** ([release]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:RELEASE_TAG))."
+              ''
+              'Before this pull request was opened, the workflow:'
+              '- verified every release package against the published `SHA256SUMS.txt`;'
+              '- verified every package carries a valid Microsoft NuGet signature;'
+              '- ran the basic scenario on Windows, Linux, and macOS, downloading NuNuGet through `ensure_nunuget()` with the new pin.'
+              ''
+              "Validation run: $env:RUN_URL"
+            ) -join "`n"
+            gh pr create --base $env:BASE_BRANCH --head $branch --title "Update NuNuGet pin to $env:VERSION" --body $body
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to create the pull request.' }
+          }
+
+          # Pull requests created with GITHUB_TOKEN do not trigger pull_request workflows, so queue the scenario
+          # tests explicitly for the pin branch.
+          gh workflow run scenario-tests.yml --ref $branch
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to queue scenario tests.' }

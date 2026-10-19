@@ -47,6 +47,7 @@ GitHub Actions workflows live in `.github/workflows/` (see `.github/WORKFLOWS.md
 
 - `nunuget-ci.yml` builds, tests, and checks formatting of NuNuGet on Windows and Linux.
 - `scenario-tests.yml` builds NuNuGet from source and runs the scenario tests on Windows, Ubuntu, and macOS.
+- `update-nunuget-pin.yml` updates `nunuget.pin.json` and opens a pull request when a `nunuget-v*` release is published.
 - `codeql.yml` runs CodeQL code scanning, and `scorecard.yml` runs OpenSSF Scorecard supply-chain checks.
 
 ## Architecture
@@ -55,7 +56,7 @@ GitHub Actions workflows live in `.github/workflows/` (see `.github/WORKFLOWS.md
 
 1. Consumer calls `add_nuget_packages(PACKAGES ... CONFIG_FILE ... LOCK_FILE ...)`
 2. Package list is templated into JSON via `packages.list.json.in`
-3. `ensure_nunuget()` locates NuNuGet (`NUNUGET_PATH`, then `PATH`), or downloads the NuNuGet package for the host platform (version and SHA-256 hashes are hardcoded in `ensure_nunuget()`) into `NUGET_TOOLS_PATH` (default `${CMAKE_BINARY_DIR}/__tools`) and verifies its hash
+3. `ensure_nunuget()` locates NuNuGet (`NUNUGET_PATH`, then `PATH`), or downloads the NuNuGet package for the host platform (version and per-platform SHA-256 hashes are read from `nunuget.pin.json`) into `NUGET_TOOLS_PATH` (default `${CMAKE_BINARY_DIR}/__tools`) and verifies its hash
 4. NuNuGet is invoked to resolve packages
 5. Resolved packages are parsed from NuNuGet output; global properties are set:
    - `NUGET_VERSION-<CANONICAL_NAME>` and `NUGET_LOCATION-<CANONICAL_NAME>`

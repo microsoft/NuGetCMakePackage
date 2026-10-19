@@ -72,7 +72,7 @@ folder, using a lock file for repeatable restores. `add_nuget_packages` locates 
 1. `NUNUGET_PATH`, if set.
 2. `NuNuGet` on the `PATH`.
 3. Otherwise, the NuNuGet package for the host platform is downloaded into `NUGET_TOOLS_PATH` and verified against
-   its SHA-256 hash.
+   its SHA-256 hash. The version and per-platform hashes are pinned in [`nunuget.pin.json`](./nunuget.pin.json).
 
 To build and test NuNuGet locally (requires the .NET SDK version in [`src/NuNuGet/global.json`](./src/NuNuGet/global.json)):
 
@@ -81,6 +81,10 @@ cd src/NuNuGet
 dotnet build
 dotnet test
 ```
+
+### Version pin
+
+When a signed `nunuget-v*` GitHub release is published, the `Update NuNuGet pin` workflow (`.github/workflows/update-nunuget-pin.yml`) verifies the release hashes and Microsoft NuGet signatures, validates the new pin on Windows, Linux and macOS, and opens a pull request. It can also be run manually with `workflow_dispatch`.
 
 ## Contributing
 

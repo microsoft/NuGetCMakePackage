@@ -7,6 +7,7 @@ Workflows
 | `workflows/scenario-tests.yml` | All pull requests; pushes to `main`/`develop`; manual | Builds NuNuGet from source and runs the CMake scenario tests (`scenarios/basic`) with Pester on Windows, Ubuntu, and macOS. |
 | `workflows/codeql.yml` | Pull requests and pushes to `main`/`develop`; weekly | CodeQL analysis of the C# sources and the GitHub Actions workflows. |
 | `workflows/scorecard.yml` | Pushes to `main`/`develop`; weekly; manual | OpenSSF Scorecard supply-chain analysis. |
+| `workflows/update-nunuget-pin.yml` | Published `nunuget-v*` releases; manual (tag and base branch) | Verifies the release assets, updates `nunuget.pin.json`, validates the new pin on Windows, Ubuntu, and macOS, and opens a pull request against `develop` (or the given base branch). |
 | `actions/machine-setup` | Used by `nunuget-ci.yml` | Installs the .NET SDK from `src/NuNuGet/global.json` and restores the local .NET tools. |
 
 Signed NuNuGet releases are not produced by these workflows.
