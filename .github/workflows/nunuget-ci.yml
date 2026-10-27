@@ -1,0 +1,92 @@
+name: NuNuGet CI
+
+on:
+  pull_request:
+    paths:
+      - 'src/NuNuGet/**'
+      - '.github/actions/machine-setup/**'
+      - '.github/workflows/nunuget-ci.yml'
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'src/NuNuGet/**'
+      - '.github/actions/machine-setup/**'
+      - '.github/workflows/nunuget-ci.yml'
+  workflow_dispatch:
+
+env:
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2025]
+        include:
+          - os: ubuntu-22.04
+            checkFormatting: true
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: src/NuNuGet
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          lfs: false
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Machine Setup
+        uses: ./.github/actions/machine-setup
+
+      - name: Restore
+        run: |
+          & dotnet restore
+
+      - name: Check formatting
+        if: ${{ matrix.checkFormatting }}
+        run: |
+          & dotnet format --no-restore --verify-no-changes
+
+      - name: Build (debug)
+        run: |
+          & dotnet pack --no-restore --configuration Debug /bl:__artifacts/msbuild.debug.binlog
+
+      - name: Test (debug)
+        run: |
+          & dotnet test --no-restore --configuration Debug
+
+      - name: Build (release)
+        run: |
+          & dotnet pack --no-restore --configuration Release /bl:__artifacts/msbuild.release.binlog
+
+      - name: Test (release)
+        run: |
+          & dotnet test --no-restore --configuration Release
+
+      - name: Upload 'package' artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: __artifacts_package_${{ matrix.os }}
+          path: |
+            src/NuNuGet/__artifacts/package
+
+      - name: Upload 'msbuild_binlog' artifact
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: __artifacts_msbuild_binlog_${{ matrix.os }}
+          path: |
+            src/NuNuGet/__artifacts/msbuild.debug.binlog
+            src/NuNuGet/__artifacts/msbuild.release.binlog

@@ -1,3 +1,8 @@
 * text=auto
 
 .gitmodules text eol=lf
+
+# Binary package and archive formats
+*.nupkg binary
+*.snupkg binary
+*.zip binary

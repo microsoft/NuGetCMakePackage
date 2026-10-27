@@ -1,10 +1,10 @@
 # Microsoft NuGet Support for CMake
 
-This repository contains common infrastructure for using NuGet packages from within CMake.
+This repository contains common infrastructure for using NuGet packages from within CMake:
 
-> [!IMPORTANT]
-> This is an experimental repository! It is exploring possibilities for NuGet and CMake integration. Please try things
-> out and provide feedback - either good or bad! File issues or open discussions and help influence the direction.
+* A CMake module (`CMakeLists.txt`) that provides `add_nuget_packages` and makes NuGet packages findable through
+  `find_package`.
+* [NuNuGet](./src/NuNuGet), a small cross-platform NuGet client that the CMake module uses to restore packages.
 
 ## Usage
 
@@ -64,8 +64,38 @@ The behavior of this package can be configured with the following CMake variable
 
     Note: Since `CMAKE_BINARY_DIR` is platform specific, the default download location will change by platform, resulting in NuGet being downloaded once for each platform that is built. Setting `NUGET_TOOLS_PATH` to a platform-independent path (e.g. relative to the root of the repository) will allow NuNuGet to be downloaded once for all platforms.
 
+## NuNuGet
+
+[NuNuGet](./src/NuNuGet) installs the packages listed in a `packages.list.json` file into the NuGet global packages
+folder, using a lock file for repeatable restores. `add_nuget_packages` locates NuNuGet in this order:
+
+1. `NUNUGET_PATH`, if set.
+2. `NuNuGet` on the `PATH`.
+3. Otherwise, the NuNuGet package for the host platform is downloaded into `NUGET_TOOLS_PATH` and verified against
+   its SHA-256 hash.
+
+To build and test NuNuGet locally (requires the .NET SDK version in [`src/NuNuGet/global.json`](./src/NuNuGet/global.json)):
+
+```powershell
+cd src/NuNuGet
+dotnet build
+dotnet test
+```
+
+## Contributing
+
+This project welcomes contributions and suggestions. See [CONTRIBUTING.md](./CONTRIBUTING.md) for details.
+
+## Trademarks
+
+This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft
+trademarks or logos is subject to and must follow
+[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general).
+Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
+Any use of third-party trademarks or logos are subject to those third-party's policies.
+
 [cmake-fetchcontent]: https://cmake.org/cmake/help/latest/module/FetchContent.html
 [cmake-find_package]: https://cmake.org/cmake/help/latest/command/find_package.html
 [fetchcontent_declare]: https://cmake.org/cmake/help/latest/module/FetchContent.html#command:fetchcontent_declare
 [fetchcontent_makeavailable]: https://cmake.org/cmake/help/latest/module/FetchContent.html#command:fetchcontent_makeavailable
-[nunuget_tooling]: https://github.com/microsoft/NuGetCMakePackage/tree/main/src/NuNuGet
+[nunuget_tooling]: ./src/NuNuGet

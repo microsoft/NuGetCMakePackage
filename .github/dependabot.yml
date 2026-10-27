@@ -1,12 +1,14 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: '/'
+    directories:
+      - '/'
+      - '/.github/actions/machine-setup'
     schedule:
       interval: weekly
 
   - package-ecosystem: nuget
-    directory: '/'
+    directory: '/src/NuNuGet'
     schedule:
       interval: weekly
     groups:
@@ -22,6 +24,6 @@ updates:
           - "nbgv"
 
   - package-ecosystem: dotnet-sdk
-    directory: '/'
+    directory: '/src/NuNuGet'
     schedule:
       interval: weekly
