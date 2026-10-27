@@ -38,7 +38,7 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
 # RIDs that ensure_nunuget() can download; each must be present in every release.
-$requiredRids = @('linux-arm64', 'linux-x64', 'osx-arm64', 'win-arm64', 'win-x64')
+$requiredRids = @('linux-arm64', 'linux-x64', 'osx-arm64', 'win-arm64', 'win-x64', 'win-x86')
 $expectedSigner = 'Microsoft Corporation'
 
 if ($Tag -notmatch '^nunuget-v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {

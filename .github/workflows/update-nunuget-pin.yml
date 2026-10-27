@@ -109,6 +109,25 @@ jobs:
           $result = Invoke-Pester scenarios/basic/Basic.Tests.ps1 -Output Detailed -PassThru
           exit $result.FailedCount
 
+      # GitHub has no x86 Windows runners, so ensure_nunuget() never selects win-x86 above. Download the pinned
+      # win-x86 package the same way, check its pinned SHA-256, and run it under WOW64.
+      - name: Smoke test pinned win-x86 package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pin = Get-Content -Raw nunuget.pin.json | ConvertFrom-Json
+          $name = "Microsoft.NuNuGet.win-x86.$($pin.version)"
+          $url = "https://github.com/${{ github.repository }}/releases/download/nunuget-v$($pin.version)/$name.nupkg"
+          $dir = Join-Path $env:RUNNER_TEMP 'nunuget-win-x86'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $package = Join-Path $dir "$name.nupkg"
+          Invoke-WebRequest -Uri $url -OutFile $package
+          $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $pin.sha256.'win-x86') { throw "SHA-256 mismatch for $name.nupkg: pinned $($pin.sha256.'win-x86'), downloaded $hash." }
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($package, (Join-Path $dir 'extracted'))
+          & (Join-Path $dir 'extracted/tools/any/win-x86/NuNuGet.exe') --help
+          if ($LASTEXITCODE -ne 0) { throw "NuNuGet win-x86 exited with code $LASTEXITCODE." }
+
   pull-request:
     name: Open pin update pull request
     needs:
