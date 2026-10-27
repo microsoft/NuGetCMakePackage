@@ -1,13 +1,12 @@
 name: OpenSSF Scorecard
-
 on:
   push:
     branches:
       - main
+      - develop
   workflow_dispatch:
   schedule:
     - cron: '15 6 * * 1'
-
 permissions:
   contents: read
 
@@ -19,6 +18,7 @@ jobs:
       # Required when publishing results (badge / API / code scanning)
       security-events: write
       id-token: write
+      # Recommended reads for private repos to avoid GraphQL/SAST gaps
       contents: read
       issues: read
       pull-requests: read

@@ -1,30 +1,52 @@
 Workflows
 =========
 
-| Workflow | Purpose |
-| --- | --- |
-| `nunuget-ci.yml` | Builds, tests, and checks formatting of NuNuGet (`src/NuNuGet`) on Windows and Linux. |
-| `scenario-tests.yml` | Builds NuNuGet from source and runs the CMake scenario tests on Windows, Linux, and macOS. |
-| `codeql.yml` | CodeQL analysis of C# sources and GitHub Actions workflows. |
-| `scorecard.yml` | OpenSSF Scorecard supply-chain analysis. |
+| Workflow | Triggers | Purpose |
+| --- | --- | --- |
+| `workflows/nunuget-ci.yml` | Pull requests and pushes to `main`/`develop` that touch NuNuGet; manual | Restores, checks formatting (Linux only), packs, and tests NuNuGet (`src/NuNuGet`) in Debug and Release on Ubuntu and Windows. Uploads the packages and MSBuild binlogs as build artifacts. It does not publish packages or create releases. |
+| `workflows/scenario-tests.yml` | All pull requests; pushes to `main`/`develop`; manual | Builds NuNuGet from source and runs the CMake scenario tests (`scenarios/basic`) with Pester on Windows, Ubuntu, and macOS. |
+| `workflows/codeql.yml` | Pull requests and pushes to `main`/`develop`; weekly | CodeQL analysis of the C# sources and the GitHub Actions workflows. |
+| `workflows/scorecard.yml` | Pushes to `main`/`develop`; weekly; manual | OpenSSF Scorecard supply-chain analysis. |
+| `actions/machine-setup` | Used by `nunuget-ci.yml` | Installs the .NET SDK from `src/NuNuGet/global.json` and restores the local .NET tools. |
+
+Signed NuNuGet releases are not produced by these workflows.
 
 Prefer `pwsh` for shell steps
 -----------------------------
 
-`pwsh` (PowerShell Core) runs consistently on GitHub-hosted Windows, macOS, and Linux runners.
+Prefer `pwsh` for shell steps in GitHub Actions workflows for this repository.
+
+Why:
+
+- `pwsh` (PowerShell Core) runs consistently on GitHub-hosted Windows, macOS, and Linux runners.
+- Using `pwsh` avoids Windows-specific differences when a step is written in PowerShell, and reduces surprises when running the same workflow on multiple platforms.
+
+Guidance:
 
 - For PowerShell scripts use `shell: pwsh` and PowerShell syntax in the `run` block.
 - Only use `bash` when you need POSIX shell tools or syntax that isn't available in PowerShell.
 
+Example:
+
+```yaml
+- name: Run PowerShell script
+  shell: pwsh
+  run: |
+    Write-Host "Hello from pwsh"
+```
+
 Avoid embedding build logic in workflows
 ----------------------------------------
 
-Keep build and packaging logic inside the repository (MSBuild targets, dotnet CLI commands, or scripts) rather than in
-GitHub Actions workflows. Workflows should orchestrate (checkout, set up the environment, run the build, upload
-artifacts), not duplicate build mechanics. This keeps builds reproducible locally and in CI.
+Where possible, keep build and packaging logic inside the repository (e.g. MSBuild targets, dotnet CLI commands, or scripts versioned with the repo) rather than embedding that logic in GitHub Actions workflows.
 
-Security
---------
+Why:
 
-- Pin third-party actions to a full commit SHA, with the version in a trailing comment.
-- Grant the minimum `permissions:` required, and set `persist-credentials: false` on checkout unless a job pushes.
+- Easier to test locally and in CI (build logic lives with the code it builds).
+- One source of truth: build scripts and targets are reusable across CI providers and developer machines.
+- Simpler workflows: workflows should orchestrate (checkout, run build, upload artifacts), not duplicate complex build mechanics.
+
+When to use workflow logic:
+
+- Use workflows for orchestration, environment setup, and steps that are CI-specific.
+- If a small, portable helper is required only in CI, document it in this file and keep it minimal.

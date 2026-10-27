@@ -1,5 +1,4 @@
 name: Machine Setup
-description: Install the .NET SDK and local .NET tools used to build NuNuGet.
 
 runs:
   using: "composite"
