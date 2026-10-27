@@ -6,9 +6,10 @@ runs:
     - name: Setup .NET SDK
       uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5
       with:
-        global-json-file: global.json
+        global-json-file: src/NuNuGet/global.json
 
     - name: Install .NET tools
       shell: pwsh
+      working-directory: src/NuNuGet
       run: |
         dotnet tool restore
