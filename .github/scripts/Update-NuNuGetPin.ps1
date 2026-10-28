@@ -21,6 +21,20 @@
 
 .PARAMETER PinPath
     The pin file to update.
+
+.PARAMETER WaitTimeoutSeconds
+    How long to wait for the release to list every expected asset as fully uploaded before downloading. The release
+    can be published before its assets finish uploading, so the 'release: published' event may arrive early.
+
+.PARAMETER PollIntervalSeconds
+    How often to re-check the release assets while waiting.
+
+.PARAMETER AllowDowngrade
+    Allow pinning a version that is older than the version currently in the pin file.
+
+.PARAMETER AllowedSignerIssuers
+    Distinguished names of the public certificate authorities allowed to issue the Microsoft Corporation NuGet author
+    signing certificate. These are the issuer names that 'dotnet nuget verify' reports for any Microsoft-signed package.
 #>
 [CmdletBinding()]
 param(
@@ -31,7 +45,18 @@ param(
 
     [string]$Repository = 'microsoft/NuGetCMakePackage',
 
-    [string]$PinPath = (Join-Path $PSScriptRoot '..' '..' 'nunuget.pin.json')
+    [string]$PinPath = (Join-Path $PSScriptRoot '..' '..' 'nunuget.pin.json'),
+
+    [ValidateRange(0, 7200)]
+    [int]$WaitTimeoutSeconds = 1800,
+
+    [ValidateRange(1, 600)]
+    [int]$PollIntervalSeconds = 30,
+
+    [switch]$AllowDowngrade,
+
+    [ValidateNotNullOrEmpty()]
+    [string[]]$AllowedSignerIssuers = @('CN=DigiCert Trusted G4 Code Signing RSA4096 SHA384 2021 CA1, O="DigiCert, Inc.", C=US')
 )
 
 Set-StrictMode -Version 2.0
@@ -39,7 +64,38 @@ $ErrorActionPreference = 'Stop'
 
 # RIDs that ensure_nunuget() can download; each must be present in every release.
 $requiredRids = @('linux-arm64', 'linux-x64', 'osx-arm64', 'win-arm64', 'win-x64', 'win-x86')
-$expectedSigner = 'Microsoft Corporation'
+$expectedSignerSubject = 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'
+
+# Compares two SemVer 2.0 versions (without build metadata); returns a negative, zero, or positive number.
+function Compare-SemanticVersion([string]$Left, [string]$Right) {
+    $leftCore, $leftLabel = $Left.Split('-', 2)
+    $rightCore, $rightLabel = $Right.Split('-', 2)
+    $leftNumbers = @($leftCore.Split('.') | ForEach-Object { [long]$_ })
+    $rightNumbers = @($rightCore.Split('.') | ForEach-Object { [long]$_ })
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($leftNumbers[$i] -ne $rightNumbers[$i]) {
+            return [Math]::Sign($leftNumbers[$i] - $rightNumbers[$i])
+        }
+    }
+    if (-not $leftLabel -and -not $rightLabel) { return 0 }
+    if (-not $leftLabel) { return 1 }
+    if (-not $rightLabel) { return -1 }
+
+    $leftParts = $leftLabel.Split('.')
+    $rightParts = $rightLabel.Split('.')
+    for ($i = 0; $i -lt [Math]::Min($leftParts.Count, $rightParts.Count); $i++) {
+        $leftIsNumber = $leftParts[$i] -match '^\d+$'
+        $rightIsNumber = $rightParts[$i] -match '^\d+$'
+        $result = if ($leftIsNumber -and $rightIsNumber) {
+            [Math]::Sign([long]$leftParts[$i] - [long]$rightParts[$i])
+        }
+        elseif ($leftIsNumber) { -1 }
+        elseif ($rightIsNumber) { 1 }
+        else { [Math]::Sign([string]::CompareOrdinal($leftParts[$i], $rightParts[$i])) }
+        if ($result -ne 0) { return $result }
+    }
+    return [Math]::Sign($leftParts.Count - $rightParts.Count)
+}
 
 if ($Tag -notmatch '^nunuget-v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
     throw "Tag '$Tag' is not a NuNuGet release tag (expected 'nunuget-v<major>.<minor>.<patch>[-<prerelease>]')."
@@ -50,7 +106,45 @@ if ($version -match '-g[0-9a-f]{7,40}$') {
 }
 $packageNamePattern = "^Microsoft\.NuNuGet(?:\.(?<rid>[a-z]+-[a-z0-9]+))?\.$([regex]::Escape($version))\.nupkg$"
 
+if (Test-Path -LiteralPath $PinPath -PathType Leaf) {
+    $pinnedVersion = (Get-Content -Raw -LiteralPath $PinPath | ConvertFrom-Json).version
+    if ((Compare-SemanticVersion $version $pinnedVersion) -lt 0) {
+        if (-not $AllowDowngrade) {
+            throw "Release '$Tag' ($version) is older than the pinned version $pinnedVersion. Use -AllowDowngrade to pin it anyway."
+        }
+        Write-Warning "Downgrading the NuNuGet pin from $pinnedVersion to $version."
+    }
+}
+
 if (-not $AssetRoot) {
+    $expectedAssets = @('SHA256SUMS.txt', "Microsoft.NuNuGet.$version.nupkg") +
+        @($requiredRids | ForEach-Object { "Microsoft.NuNuGet.$_.$version.nupkg" })
+    $deadline = [DateTime]::UtcNow.AddSeconds($WaitTimeoutSeconds)
+    while ($true) {
+        $pending = $expectedAssets
+        $releaseJson = & gh release view $Tag --repo $Repository --json assets 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) {
+            $assets = @(($releaseJson | ConvertFrom-Json).assets)
+            $uploaded = @($assets | Where-Object { $_.state -eq 'uploaded' } | ForEach-Object { $_.name })
+            $inProgress = @($assets | Where-Object { $_.state -ne 'uploaded' } | ForEach-Object { $_.name })
+            $pending = @(@($expectedAssets | Where-Object { $uploaded -notcontains $_ }) + $inProgress |
+                Sort-Object -Unique)
+            if ($pending.Count -eq 0) {
+                break
+            }
+        }
+        else {
+            Write-Host "Release '$Tag' is not readable yet: $($releaseJson.Trim())"
+        }
+
+        if ([DateTime]::UtcNow -ge $deadline) {
+            throw "Timed out after $WaitTimeoutSeconds seconds waiting for release '$Tag' assets: $($pending -join ', ')."
+        }
+        Write-Host "Waiting for release '$Tag' assets: $($pending -join ', ')"
+        Start-Sleep -Seconds $PollIntervalSeconds
+    }
+    Write-Host "All expected assets for release '$Tag' are uploaded."
+
     $AssetRoot = Join-Path ([System.IO.Path]::GetTempPath()) "nunuget-$version-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $AssetRoot | Out-Null
     & gh release download $Tag --repo $Repository --dir $AssetRoot --pattern 'Microsoft.NuNuGet*.nupkg' --pattern 'SHA256SUMS.txt'
@@ -96,8 +190,21 @@ foreach ($fileName in ($publishedHashes.Keys | Sort-Object)) {
     if ($LASTEXITCODE -ne 0) {
         throw "NuGet signature verification failed for '$fileName':`n$verifyOutput"
     }
-    if ($verifyOutput -notmatch "Subject Name: CN=$([regex]::Escape($expectedSigner))\b") {
-        throw "'$fileName' is not signed by '$expectedSigner':`n$verifyOutput"
+    # Check the author signing certificate, which 'dotnet nuget verify' lists first after the author signature
+    # type and before the timestamp certificate.
+    $verifyLines = @($verifyOutput -split '\r?\n' | ForEach-Object { $_.Trim() })
+    $authorIndex = [Array]::IndexOf($verifyLines, 'Signature type: Author')
+    if ($authorIndex -lt 0) {
+        throw "'$fileName' has no author signature:`n$verifyOutput"
+    }
+    $authorLines = $verifyLines[($authorIndex + 1)..($verifyLines.Count - 1)]
+    $signerSubject = @($authorLines | Where-Object { $_.StartsWith('Subject Name: ') } | Select-Object -First 1)
+    $signerIssuer = @($authorLines | Where-Object { $_.StartsWith('Issued by: ') } | Select-Object -First 1)
+    if ($signerSubject.Count -eq 0 -or $signerSubject[0].Substring(14) -ne $expectedSignerSubject) {
+        throw "'$fileName' is not author-signed by '$expectedSignerSubject':`n$verifyOutput"
+    }
+    if ($signerIssuer.Count -eq 0 -or $AllowedSignerIssuers -notcontains $signerIssuer[0].Substring(11)) {
+        throw "'$fileName' signing certificate was not issued by an allowed certificate authority ($($AllowedSignerIssuers -join '; ')):`n$verifyOutput"
     }
 
     if ($rid) {

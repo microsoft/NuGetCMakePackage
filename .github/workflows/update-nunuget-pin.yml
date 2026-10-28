@@ -10,14 +10,19 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "NuNuGet release tag to pin (for example nunuget-v0.1.97-preview)"
+        description: "NuNuGet release tag to pin (for example nunuget-v0.2.5-preview)"
         required: true
         type: string
       base:
-        description: "Branch that receives the pin update pull request"
+        description: "Optional. Branch for the pin pull request; must be develop for preview releases and main for stable releases"
         required: false
-        default: develop
+        default: ""
         type: string
+      allow_downgrade:
+        description: "Allow pinning a version older than the branch's current pin"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -28,26 +33,47 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-  BASE_BRANCH: ${{ inputs.base || 'develop' }}
 
 jobs:
   prepare:
     name: Verify release and update pin
     if: startsWith(github.event.release.tag_name || inputs.tag, 'nunuget-v')
     runs-on: ubuntu-latest
+    # Update-NuNuGetPin.ps1 waits up to 30 minutes for release assets to finish uploading.
+    timeout-minutes: 45
     outputs:
       version: ${{ steps.pin.outputs.version }}
       changed: ${{ steps.pin.outputs.changed }}
+      base: ${{ steps.base.outputs.branch }}
     steps:
+      # Preview releases (a prerelease label such as -preview) are built from develop; stable releases from main.
+      - name: Resolve pin branch
+        id: base
+        shell: pwsh
+        env:
+          REQUESTED_BASE: ${{ inputs.base }}
+        run: |
+          Set-StrictMode -Version 2.0
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_TAG -notmatch '^nunuget-v\d+\.\d+\.\d+(?<label>-[0-9A-Za-z.-]+)?$') {
+            throw "Tag '$env:RELEASE_TAG' is not a NuNuGet release tag."
+          }
+          $branch = if ($Matches.ContainsKey('label')) { 'develop' } else { 'main' }
+          if ($env:REQUESTED_BASE -and $env:REQUESTED_BASE -ne $branch) {
+            throw "Release '$env:RELEASE_TAG' must be pinned on '$branch', not '$env:REQUESTED_BASE'."
+          }
+          Write-Host "Pinning '$env:RELEASE_TAG' on '$branch'."
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "branch=$branch"
+
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ env.BASE_BRANCH }}
+          ref: ${{ steps.base.outputs.branch }}
           lfs: false
           persist-credentials: false
 
       - name: Setup .NET SDK
-        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
         with:
           global-json-file: src/NuNuGet/global.json
 
@@ -56,13 +82,14 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          ALLOW_DOWNGRADE: ${{ inputs.allow_downgrade || false }}
         run: |
-          ./.github/scripts/Update-NuNuGetPin.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY
+          ./.github/scripts/Update-NuNuGetPin.ps1 -Tag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY -AllowDowngrade:($env:ALLOW_DOWNGRADE -eq 'true')
           git --no-pager diff -- nunuget.pin.json
 
       - name: Upload pin
         if: steps.pin.outputs.changed == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: nunuget-pin
           path: nunuget.pin.json
@@ -82,14 +109,14 @@ jobs:
           - macos-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ env.BASE_BRANCH }}
+          ref: ${{ needs.prepare.outputs.base }}
           lfs: false
           persist-credentials: false
 
       - name: Apply updated pin
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nunuget-pin
           path: .
@@ -140,15 +167,16 @@ jobs:
       actions: write
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      BASE_BRANCH: ${{ needs.prepare.outputs.base }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ env.BASE_BRANCH }}
           lfs: false
 
       - name: Apply updated pin
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nunuget-pin
           path: .
@@ -163,17 +191,35 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           $branch = "automation/nunuget-pin-$env:VERSION"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch --create $branch
-          git add nunuget.pin.json
-          git commit --message "Update NuNuGet pin to $env:VERSION" --message "Release: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:RELEASE_TAG"
-          git push --force origin $branch
-          if ($LASTEXITCODE -ne 0) { throw "Failed to push '$branch'." }
+          git ls-remote --exit-code --heads origin $branch | Out-Null
+          $remoteExists = $LASTEXITCODE -eq 0
+          if ($LASTEXITCODE -notin 0, 2) { throw "Failed to query '$branch' on origin." }
+
+          if ($remoteExists) {
+            # Never overwrite an existing pin branch: it may hold reviewer changes or a different pin.
+            git fetch --no-tags --depth 1 origin "refs/heads/${branch}:refs/remotes/origin/$branch"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch '$branch'." }
+            $remotePin = git show "refs/remotes/origin/${branch}:nunuget.pin.json"
+            if ($LASTEXITCODE -ne 0) { throw "'$branch' exists but has no nunuget.pin.json." }
+            $localPin = Get-Content -LiteralPath nunuget.pin.json
+            if ((($remotePin | Out-String) -replace '\r') -ne (($localPin | Out-String) -replace '\r')) {
+              throw "'$branch' already exists with a different nunuget.pin.json. Review or delete it, then re-run this workflow."
+            }
+            Write-Host "'$branch' already contains this pin; skipping push."
+          }
+          else {
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git switch --create $branch
+            git add nunuget.pin.json
+            git commit --message "Update NuNuGet pin to $env:VERSION" --message "Release: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/tag/$env:RELEASE_TAG"
+            git push origin "HEAD:refs/heads/$branch"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to push '$branch'." }
+          }
 
           $existing = gh pr list --head $branch --base $env:BASE_BRANCH --state open --json number --jq '.[0].number'
           if ($existing) {
-            Write-Host "Pull request #$existing already tracks $branch; it was updated by the push."
+            Write-Host "Pull request #$existing already tracks $branch."
           }
           else {
             $body = @(
@@ -181,7 +227,8 @@ jobs:
               ''
               'Before this pull request was opened, the workflow:'
               '- verified every release package against the published `SHA256SUMS.txt`;'
-              '- verified every package carries a valid Microsoft NuGet signature;'
+              '- verified every package is author-signed by Microsoft Corporation with a certificate from an allowed CA;'
+              '- confirmed the release is not older than the current pin (unless a downgrade was explicitly allowed);'
               '- ran the basic scenario on Windows, Linux, and macOS, downloading NuNuGet through `ensure_nunuget()` with the new pin.'
               ''
               "Validation run: $env:RUN_URL"

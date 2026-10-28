@@ -47,7 +47,7 @@ GitHub Actions workflows live in `.github/workflows/` (see `.github/WORKFLOWS.md
 
 - `nunuget-ci.yml` builds, tests, and checks formatting of NuNuGet on Windows and Linux.
 - `scenario-tests.yml` builds NuNuGet from source and runs the scenario tests on Windows, Ubuntu, and macOS.
-- `update-nunuget-pin.yml` updates `nunuget.pin.json` and opens a pull request when a `nunuget-v*` release is published.
+- `update-nunuget-pin.yml` updates `nunuget.pin.json` and opens a pull request (to `develop` for preview releases, `main` for stable releases) when a `nunuget-v*` release is published.
 - `codeql.yml` runs CodeQL code scanning, and `scorecard.yml` runs OpenSSF Scorecard supply-chain checks.
 
 ## Architecture

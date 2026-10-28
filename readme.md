@@ -84,7 +84,7 @@ dotnet test
 
 ### Version pin
 
-When a signed `nunuget-v*` GitHub release is published, the `Update NuNuGet pin` workflow (`.github/workflows/update-nunuget-pin.yml`) verifies the release hashes and Microsoft NuGet signatures, validates the new pin on Windows, Linux and macOS, and opens a pull request. It can also be run manually with `workflow_dispatch`.
+When a signed `nunuget-v*` GitHub release is published, the `Update NuNuGet pin` workflow (`.github/workflows/update-nunuget-pin.yml`) verifies the release hashes and Microsoft NuGet signatures, validates the new pin on Windows, Linux and macOS, and opens a pull request against `develop` for preview releases or `main` for stable releases. It can also be run manually with `workflow_dispatch`.
 
 ## Contributing
 
