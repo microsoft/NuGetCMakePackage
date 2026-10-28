@@ -105,7 +105,7 @@ Fixes made directly on `main` are merged back into `develop`, keeping `develop`'
 
 ### Version pin
 
-When a signed `nunuget-v*` GitHub release is published, the `Update NuNuGet pin` workflow (`.github/workflows/update-nunuget-pin.yml`) verifies the release hashes and Microsoft NuGet signatures, validates the new pin on Windows, Linux and macOS, and opens a pull request against `develop` for preview releases or `main` for stable releases. It can also be run manually with `workflow_dispatch`.
+When a signed `nunuget-v*` GitHub release is published, the `Update NuNuGet pin` workflow (`.github/workflows/update-nunuget-pin.yml`) verifies the release hashes, package identities and Microsoft NuGet signatures, validates the new pin on Windows, Linux and macOS, and opens a pull request against `develop` for preview releases or `main` for stable releases. If GitHub Actions is not permitted to create pull requests, the workflow's job summary links to a prefilled pull request to open manually. It can also be run manually with `workflow_dispatch`.
 
 ## Contributing
 

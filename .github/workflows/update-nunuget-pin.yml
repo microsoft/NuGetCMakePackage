@@ -191,6 +191,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           $branch = "automation/nunuget-pin-$env:VERSION"
+          $manualPullRequest = $false
           git ls-remote --exit-code --heads origin $branch | Out-Null
           $remoteExists = $LASTEXITCODE -eq 0
           if ($LASTEXITCODE -notin 0, 2) { throw "Failed to query '$branch' on origin." }
@@ -227,17 +228,43 @@ jobs:
               ''
               'Before this pull request was opened, the workflow:'
               '- verified every release package against the published `SHA256SUMS.txt`;'
+              '- verified every package''s signed `.nuspec` id and version and, for RID packages, the NuNuGet executable path;'
               '- verified every package is author-signed by Microsoft Corporation with a certificate from an allowed CA;'
               '- confirmed the release is not older than the current pin (unless a downgrade was explicitly allowed);'
               '- ran the basic scenario on Windows, Linux, and macOS, downloading NuNuGet through `ensure_nunuget()` with the new pin.'
               ''
               "Validation run: $env:RUN_URL"
             ) -join "`n"
-            gh pr create --base $env:BASE_BRANCH --head $branch --title "Update NuNuGet pin to $env:VERSION" --body $body
-            if ($LASTEXITCODE -ne 0) { throw 'Failed to create the pull request.' }
+            $title = "Update NuNuGet pin to $env:VERSION"
+            $createOutput = gh pr create --base $env:BASE_BRANCH --head $branch --title $title --body $body 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+              if ($createOutput -notmatch 'not permitted to create or approve pull requests') {
+                throw "Failed to create the pull request:`n$createOutput"
+              }
+              # The organization does not let GITHUB_TOKEN open pull requests; hand off to a maintainer.
+              $compareUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/compare/$env:BASE_BRANCH...$($branch)?expand=1" +
+                "&title=$([uri]::EscapeDataString($title))&body=$([uri]::EscapeDataString($body))"
+              Write-Host "::warning title=Open the pin pull request manually::GitHub Actions cannot create pull requests in this repository. '$branch' is pushed; open the pull request from the job summary."
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value @(
+                "## Open the NuNuGet $env:VERSION pin pull request"
+                ''
+                "GitHub Actions is not permitted to create pull requests in this repository. ``$branch`` has been pushed with the verified pin."
+                ''
+                "**[Create the pull request into ``$env:BASE_BRANCH``]($compareUrl)**"
+                ''
+                'The scenario tests run on that pull request through the normal `pull_request` trigger.'
+              )
+              $manualPullRequest = $true
+              $global:LASTEXITCODE = 0
+            }
+            else {
+              Write-Host $createOutput.Trim()
+            }
           }
 
-          # Pull requests created with GITHUB_TOKEN do not trigger pull_request workflows, so queue the scenario
-          # tests explicitly for the pin branch.
-          gh workflow run scenario-tests.yml --ref $branch
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to queue scenario tests.' }
+          if (-not $manualPullRequest) {
+            # Pull requests created with GITHUB_TOKEN do not trigger pull_request workflows, so queue the scenario
+            # tests explicitly for the pin branch.
+            gh workflow run scenario-tests.yml --ref $branch
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to queue scenario tests.' }
+          }

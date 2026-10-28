@@ -104,6 +104,7 @@ $version = $Matches['version']
 if ($version -match '[-.]g[0-9a-f]{7,40}$') {
     throw "Version '$version' contains a commit id; only public NuNuGet releases may be pinned."
 }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $packageNamePattern = "^Microsoft\.NuNuGet(?:\.(?<rid>[a-z]+-[a-z0-9]+))?\.$([regex]::Escape($version))\.nupkg$"
 
 if (Test-Path -LiteralPath $PinPath -PathType Leaf) {
@@ -184,6 +185,42 @@ foreach ($fileName in ($publishedHashes.Keys | Sort-Object)) {
     $actualHash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actualHash -ne $publishedHashes[$fileName]) {
         throw "SHA-256 mismatch for '$fileName': published $($publishedHashes[$fileName]), downloaded $actualHash."
+    }
+
+    # File names are not covered by the signature, so check the signed nuspec identity and payload layout.
+    $expectedId = if ($rid) { "Microsoft.NuNuGet.$rid" } else { 'Microsoft.NuNuGet' }
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($packagePath)
+    try {
+        $entryNames = @($zip.Entries | ForEach-Object { $_.FullName })
+        $nuspecEntries = @($zip.Entries | Where-Object { $_.FullName -notmatch '[/\\]' -and $_.FullName -like '*.nuspec' })
+        if ($nuspecEntries.Count -ne 1) {
+            throw "'$fileName' must contain exactly one root .nuspec, found $($nuspecEntries.Count)."
+        }
+        $reader = [System.IO.StreamReader]::new($nuspecEntries[0].Open())
+        try {
+            $nuspec = [xml]$reader.ReadToEnd()
+        }
+        finally {
+            $reader.Dispose()
+        }
+    }
+    finally {
+        $zip.Dispose()
+    }
+    $metadata = $nuspec.DocumentElement.SelectSingleNode("*[local-name()='metadata']")
+    $packageId = if ($metadata) { $metadata.SelectSingleNode("*[local-name()='id']") } else { $null }
+    $packageVersion = if ($metadata) { $metadata.SelectSingleNode("*[local-name()='version']") } else { $null }
+    if (-not $packageId -or $packageId.InnerText.Trim() -ne $expectedId) {
+        throw "'$fileName' has package id '$(if ($packageId) { $packageId.InnerText })', expected '$expectedId'."
+    }
+    if (-not $packageVersion -or $packageVersion.InnerText.Trim() -ne $version) {
+        throw "'$fileName' has package version '$(if ($packageVersion) { $packageVersion.InnerText })', expected '$version'."
+    }
+    if ($rid) {
+        $executable = if ($rid.StartsWith('win-')) { 'NuNuGet.exe' } else { 'NuNuGet' }
+        if ($entryNames -notcontains "tools/any/$rid/$executable") {
+            throw "'$fileName' does not contain tools/any/$rid/$executable."
+        }
     }
 
     $verifyOutput = & dotnet nuget verify --all $packagePath --verbosity normal 2>&1 | Out-String
