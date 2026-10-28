@@ -101,7 +101,7 @@ if ($Tag -notmatch '^nunuget-v(?<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
     throw "Tag '$Tag' is not a NuNuGet release tag (expected 'nunuget-v<major>.<minor>.<patch>[-<prerelease>]')."
 }
 $version = $Matches['version']
-if ($version -match '-g[0-9a-f]{7,40}$') {
+if ($version -match '[-.]g[0-9a-f]{7,40}$') {
     throw "Version '$version' contains a commit id; only public NuNuGet releases may be pinned."
 }
 $packageNamePattern = "^Microsoft\.NuNuGet(?:\.(?<rid>[a-z]+-[a-z0-9]+))?\.$([regex]::Escape($version))\.nupkg$"

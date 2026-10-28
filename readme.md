@@ -84,24 +84,24 @@ dotnet test
 
 ### Versioning and releases
 
-NuNuGet versions are `<major>.<minor>.<patch>`, where `<major>.<minor>` comes from
-[`src/NuNuGet/version.json`](./src/NuNuGet/version.json) and `<patch>` is the git commit height computed by
-[Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning). NuNuGet is pre-1.0, so breaking changes
-may still occur between minor versions.
+NuNuGet follows [SemVer 2.0](https://semver.org). `<major>.<minor>` comes from
+[`src/NuNuGet/version.json`](./src/NuNuGet/version.json) and is updated manually; the commit height computed by
+[Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning) supplies the rest. NuNuGet is pre-1.0, so
+breaking changes may still occur between minor versions.
 
 | Branch | `version.json` `version` | Release versions |
 | --- | --- | --- |
-| `develop` | `<major>.<minor>-preview` | `<major>.<minor>.<height>-preview` (preview releases) |
+| `develop` | `<major>.<minor>-preview.{height}` | `<major>.<minor>.0-preview.<height>` (preview releases) |
 | `main` | `<major>.<minor>` | `<major>.<minor>.<height>` (stable releases) |
+
+Previews keep the height in the prerelease label, so every `0.2.0-preview.<n>` sorts before every stable `0.2.<n>`.
 
 To promote a preview line to stable (for example 0.2):
 
 1. Open a pull request into `main` that sets `version` to `0.2` (resolve any `version.json` conflict to `0.2`).
-2. Bump `develop` to the next preview line, `0.3-preview`.
+2. Bump `develop` to the next preview line, `0.3-preview.{height}`, so new previews sort after the 0.2 stable releases.
 
-Step 2 keeps every preview version newer than the latest stable version: because `<patch>` is the commit height,
-`0.2.40-preview` would otherwise sort above `0.2.3`. Fixes made directly on `main` are merged back into `develop`,
-keeping `develop`'s `version.json`.
+Fixes made directly on `main` are merged back into `develop`, keeping `develop`'s `version.json`.
 
 ### Version pin
 
