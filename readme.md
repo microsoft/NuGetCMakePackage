@@ -82,6 +82,27 @@ dotnet build
 dotnet test
 ```
 
+### Versioning and releases
+
+NuNuGet versions are `<major>.<minor>.<patch>`, where `<major>.<minor>` comes from
+[`src/NuNuGet/version.json`](./src/NuNuGet/version.json) and `<patch>` is the git commit height computed by
+[Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning). NuNuGet is pre-1.0, so breaking changes
+may still occur between minor versions.
+
+| Branch | `version.json` `version` | Release versions |
+| --- | --- | --- |
+| `develop` | `<major>.<minor>-preview` | `<major>.<minor>.<height>-preview` (preview releases) |
+| `main` | `<major>.<minor>` | `<major>.<minor>.<height>` (stable releases) |
+
+To promote a preview line to stable (for example 0.2):
+
+1. Open a pull request into `main` that sets `version` to `0.2` (resolve any `version.json` conflict to `0.2`).
+2. Bump `develop` to the next preview line, `0.3-preview`.
+
+Step 2 keeps every preview version newer than the latest stable version: because `<patch>` is the commit height,
+`0.2.40-preview` would otherwise sort above `0.2.3`. Fixes made directly on `main` are merged back into `develop`,
+keeping `develop`'s `version.json`.
+
 ### Version pin
 
 When a signed `nunuget-v*` GitHub release is published, the `Update NuNuGet pin` workflow (`.github/workflows/update-nunuget-pin.yml`) verifies the release hashes and Microsoft NuGet signatures, validates the new pin on Windows, Linux and macOS, and opens a pull request against `develop` for preview releases or `main` for stable releases. It can also be run manually with `workflow_dispatch`.
