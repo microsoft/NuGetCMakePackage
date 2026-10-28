@@ -44,7 +44,6 @@ jobs:
         with:
           lfs: false
           fetch-depth: 0
-          filter: blob:none
 
       - name: Machine Setup
         uses: ./.github/actions/machine-setup
