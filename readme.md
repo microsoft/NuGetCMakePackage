@@ -72,7 +72,7 @@ folder, using a lock file for repeatable restores. `add_nuget_packages` locates 
 1. `NUNUGET_PATH`, if set.
 2. `NuNuGet` on the `PATH`.
 3. Otherwise, the NuNuGet package for the host platform is downloaded into `NUGET_TOOLS_PATH` and verified against
-   its SHA-256 hash.
+   its SHA-256 hash. The version and per-platform hashes are pinned in [`nunuget.pin.json`](./nunuget.pin.json).
 
 To build and test NuNuGet locally (requires the .NET SDK version in [`src/NuNuGet/global.json`](./src/NuNuGet/global.json)):
 
@@ -81,6 +81,31 @@ cd src/NuNuGet
 dotnet build
 dotnet test
 ```
+
+### Versioning and releases
+
+NuNuGet follows [SemVer 2.0](https://semver.org). `<major>.<minor>` comes from
+[`src/NuNuGet/version.json`](./src/NuNuGet/version.json) and is updated manually; the commit height computed by
+[Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning) supplies the rest. NuNuGet is pre-1.0, so
+breaking changes may still occur between minor versions.
+
+| Branch | `version.json` `version` | Release versions |
+| --- | --- | --- |
+| `develop` | `<major>.<minor>-preview.{height}` | `<major>.<minor>.0-preview.<height>` (preview releases) |
+| `main` | `<major>.<minor>` | `<major>.<minor>.<height>` (stable releases) |
+
+Previews keep the height in the prerelease label, so every `0.2.0-preview.<n>` sorts before every stable `0.2.<n>`.
+
+To promote a preview line to stable (for example 0.2):
+
+1. Open a pull request into `main` that sets `version` to `0.2` (resolve any `version.json` conflict to `0.2`).
+2. Bump `develop` to the next preview line, `0.3-preview.{height}`, so new previews sort after the 0.2 stable releases.
+
+Fixes made directly on `main` are merged back into `develop`, keeping `develop`'s `version.json`.
+
+### Version pin
+
+When a signed `nunuget-v*` GitHub release is published, the `Update NuNuGet pin` workflow (`.github/workflows/update-nunuget-pin.yml`) verifies the release hashes, package identities and Microsoft NuGet signatures, validates the new pin on Windows, Linux and macOS, and opens a pull request against `develop` for preview releases or `main` for stable releases. If GitHub Actions is not permitted to create pull requests, the workflow's job summary links to a prefilled pull request to open manually. It can also be run manually with `workflow_dispatch`.
 
 ## Contributing
 
