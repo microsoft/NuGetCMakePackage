@@ -123,6 +123,26 @@ jobs:
 
       # NuNuGet is intentionally not built or placed on PATH, so ensure_nunuget() downloads the pinned release and
       # checks it against the pinned SHA-256.
+      # Download the pinned package with the workflow token so ensure_nunuget() uses it in the scenario tests.
+      - name: Download pinned NuNuGet package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUGET_TOOLS_PATH: ${{ github.workspace }}/__tools
+        run: |
+          Set-StrictMode -Version 2.0
+          $ErrorActionPreference = 'Stop'
+          $system = @{ Windows = 'win'; Linux = 'linux'; macOS = 'osx' }[$env:RUNNER_OS]
+          $arch = @{ X64 = 'x64'; ARM64 = 'arm64'; X86 = 'x86' }[$env:RUNNER_ARCH]
+          if (-not $system -or -not $arch) { throw "Unsupported runner '$env:RUNNER_OS/$env:RUNNER_ARCH'." }
+          $rid = "$system-$arch"
+          $pin = Get-Content -Raw nunuget.pin.json | ConvertFrom-Json
+          $name = "Microsoft.NuNuGet.$rid.$($pin.version).nupkg"
+          gh release download "nunuget-v$($pin.version)" --repo $env:GITHUB_REPOSITORY --pattern $name --dir $env:NUGET_TOOLS_PATH --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download $name." }
+          $hash = (Get-FileHash -LiteralPath (Join-Path $env:NUGET_TOOLS_PATH $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $pin.sha256.$rid) { throw "SHA-256 mismatch for ${name}: pinned $($pin.sha256.$rid), downloaded $hash." }
+
       - name: Install Pester
         shell: pwsh
         run: |
@@ -141,14 +161,16 @@ jobs:
       - name: Smoke test pinned win-x86 package
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $pin = Get-Content -Raw nunuget.pin.json | ConvertFrom-Json
           $name = "Microsoft.NuNuGet.win-x86.$($pin.version)"
-          $url = "https://github.com/${{ github.repository }}/releases/download/nunuget-v$($pin.version)/$name.nupkg"
           $dir = Join-Path $env:RUNNER_TEMP 'nunuget-win-x86'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $package = Join-Path $dir "$name.nupkg"
-          Invoke-WebRequest -Uri $url -OutFile $package
+          gh release download "nunuget-v$($pin.version)" --repo $env:GITHUB_REPOSITORY --pattern "$name.nupkg" --dir $dir --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download $name.nupkg." }
           $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne $pin.sha256.'win-x86') { throw "SHA-256 mismatch for $name.nupkg: pinned $($pin.sha256.'win-x86'), downloaded $hash." }
           [System.IO.Compression.ZipFile]::ExtractToDirectory($package, (Join-Path $dir 'extracted'))
